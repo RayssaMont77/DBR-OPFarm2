@@ -1,0 +1,407 @@
+-- https://www.roblox.com/games/71315343/
+-- Auto Zenkai Boost, Auto Farm Every Stat, Auto Reconnect, Auto Re-exec, Anti-AFK, Safe Farm, Auto Transform, Dragon Ball Finder
+
+local Flags = Flags or {
+    Type = 'Auto', -- Auto, Agility, Attack, Defense, Ki 
+    ZenkaiBoost = true,
+    SafeFarm = true,
+    OptimalWorld = true,
+    Transform = true,
+    DragonBallFinder = false,
+}
+
+if not game:IsLoaded() then game.Loaded:Wait() task.wait(1) end
+
+local Players = game:GetService('Players')
+local ReplicatedStorage = game:GetService('ReplicatedStorage')
+local TeleportService = game:GetService('TeleportService')
+local GuiService = game:GetService('GuiService')
+local VirtualInputManager = game:GetService("VirtualInputManager")
+
+local Client = Players.LocalPlayer or Players.PlayerAdded:Wait()
+local PlayerGui = Client:WaitForChild('PlayerGui')
+
+-- CORREÇÃO PARA O ERRO DA IMAGEM: Cria o evento KiBlast se o jogo o removeu, evitando o travamento interno
+pcall(function()
+    local EventsFolder = ReplicatedStorage:WaitForChild("Communication", 2) and ReplicatedStorage.Communication:WaitForChild("Events", 2)
+    if EventsFolder and not EventsFolder:FindFirstChild("KiBlast") then
+        local dummyEvent = Instance.new("RemoteEvent")
+        dummyEvent.Name = "KiBlast"
+        dummyEvent.Parent = EventsFolder
+    end
+end)
+
+local Network = require(ReplicatedStorage:WaitForChild('Modules'):WaitForChild('Library'):WaitForChild('Network'))
+local StatUtils = require(ReplicatedStorage:WaitForChild('Modules'):WaitForChild('Shared'):WaitForChild('StatUtils'))
+local Constants = require(ReplicatedStorage:WaitForChild('Constants'))
+
+local HiddenFlags, Connections = {
+    IsFarmingKi = false,
+    WorldData = {
+        ['Time Chamber'] = {
+            PlaceId = 1362482151,
+            Agility = 2,
+            Attack = 2,
+            Defense = 2,
+            Ki = 2,
+        },
+        ['Gravity Chamber'] = {
+            PlaceId = 3371469539,
+            Agility = 6,
+            Attack = 3,
+            Defense = 0.5,
+            Ki = 0.5,
+        },
+        ['Hell'] = {
+            PlaceId = 15669378828,
+            Agility = 0.5,
+            Attack = 0.5,
+            Defense = 4,
+            Ki = 1.5,
+        },
+        ['Beerus Planet'] = {
+            PlaceId = 3336119605,
+            Agility = 0.5,
+            Attack = 0.5,
+            Defense = 3,
+            Ki = 3,
+        },
+        ['Earth'] = {
+            PlaceId = 71315343,
+            Agility = 1,
+            Attack = 1,
+            Defense = 1,
+            Ki = 1,
+        }
+    }
+}, {}
+
+shared.afy = not shared.afy
+print('[afy]', shared.afy)
+
+local GetRoot; do
+    GetRoot = function(Character) return Character and Character:FindFirstChild('HumanoidRootPart') end
+
+    GetEnergyPercent = function()
+        local Character = Client.Character
+        local State = Character and Character:FindFirstChild('State')
+        
+        if State then
+            local Energy = State:FindFirstChild('Energy')
+            local MaxEnergy = State:FindFirstChild('MaxEnergy')
+
+            if Energy and MaxEnergy then
+                return (Energy.Value / MaxEnergy.Value) * 100
+            end
+        end
+    end
+
+    GetStatInfo = function()
+        local Stats = Client:FindFirstChild('Stats')
+
+        if Stats then
+            return Stats.Agility, Stats.Attack, Stats.Defense, Stats.Ki
+        end
+    end
+
+    GetTransformInfo = function()
+        local Character = Client.Character
+        if not Character then return end
+
+        local Stats = Client:FindFirstChild('Stats')
+        local State = Character:FindFirstChild('State')
+
+        if Stats and State then
+            return Stats.SelectedMode.Value, State.ActiveMode.Value
+        end
+    end
+
+    Transform = function()
+        local EquippedMode, EnabledMode = GetTransformInfo()
+
+        if EquippedMode and EquippedMode ~= '' and (not EnabledMode or EnabledMode == '') then
+            Network:InvokeServer("Transform", "Quick")
+            return true
+        end
+    end
+
+    GetBestTraining = function()
+        local Required = StatUtils:GetRequiredZenkaiStats(GetZenkai() + 1)
+        
+        for Index, Stat in { GetStatInfo() } do
+            if Stat.Value < (Required or StatUtils.MaxStats) then return Stat.Name end
+        end
+    end
+
+    GetZenkai = function()
+        local Stats = Client:FindFirstChild('Stats')
+
+        if Stats then
+            return Stats.ZenkaiBoost.Value
+        end
+    end
+
+    Charge = function(Bool)
+        if Bool then
+            Network:InvokeServer("ChargeEnergy", true)
+        else
+            Network:FireServer("ChargeEnergy", false)
+        end
+    end
+
+    GetOptimalWorld = function(TrainingStat)
+        local Zenkai = GetZenkai() or 0
+        local Agility, Attack, Defense, Ki = GetStatInfo()
+        local TimeChamberThreshold = 1_250_000
+        local CanTimeChamber = Agility.Value >= TimeChamberThreshold and Attack.Value >= TimeChamberThreshold and Defense.Value >= TimeChamberThreshold and Ki.Value >= TimeChamberThreshold
+        local Candidates = {}
+
+        if CanTimeChamber then
+            table.insert(Candidates, {
+                Name = "Time Chamber",
+                Multi = HiddenFlags.WorldData["Time Chamber"][TrainingStat] or 1
+            })
+        end
+
+        if Zenkai >= 6 then
+            table.insert(Candidates, {
+                Name = "Gravity Chamber",
+                Multi = HiddenFlags.WorldData["Gravity Chamber"][TrainingStat] or 1
+            })
+        end
+
+        if Zenkai >= 3 then
+            table.insert(Candidates, {
+                Name = "Hell",
+                Multi = HiddenFlags.WorldData["Hell"][TrainingStat] or 1
+            })
+        end
+
+        if Zenkai >= 5 then
+            table.insert(Candidates, {
+                Name = "Beerus Planet",
+                Multi = HiddenFlags.WorldData["Beerus Planet"][TrainingStat] or 1
+            })
+        end
+
+        table.insert(Candidates, { Name = "Earth", Multi = 1 })
+
+        local BestWorld = Candidates[1]
+        for Index, World in ipairs(Candidates) do
+            if World.Multi > BestWorld.Multi then
+                BestWorld = World
+            end
+        end
+
+        return BestWorld.Name
+    end
+
+    GetDragonBallData = function()
+        local Stats = Client:FindFirstChild('Stats')
+        local DragonBalls = Stats and Stats:FindFirstChild('DragonBalls')
+        if not DragonBalls then return end
+
+        local DragonBallsString = DragonBalls.Value
+        local DragonBalls, IsFull = {}, true
+
+        for Index, BallData in DragonBallsString:split(';') do
+            local Ball = BallData:split('=')
+            local BallNumber = Ball and tonumber(Ball[1])
+            if not BallNumber then continue end
+            DragonBalls[BallNumber] = true
+        end
+
+        for Number = 1, 7 do
+            if not DragonBalls[Number] then
+                IsFull = false
+            end
+        end
+
+        return DragonBalls, IsFull
+    end
+end
+
+---------------------------------------------------------
+-- LÓGICA DO KI BLAST (RODANDO EM SEGUNDO PLANO)
+---------------------------------------------------------
+local mockInput = {
+    UserInputType = Enum.UserInputType.Touch,
+    UserInputState = Enum.UserInputState.Begin
+}
+
+local function forceFireKiBlast()
+    local gui = Client:FindFirstChild("PlayerGui")
+    if not gui then return end
+    
+    local btn = gui:FindFirstChild("MobileInterface") 
+        and gui.MobileInterface:FindFirstChild("Buttons") 
+        and gui.MobileInterface.Buttons:FindFirstChild("KiBlast")
+        
+    if not btn then return end
+
+    pcall(function()
+        if getconnections then
+            for _, connection in ipairs(getconnections(btn.InputBegan)) do
+                connection:Fire(mockInput)
+            end
+            for _, connection in ipairs(getconnections(btn.MouseButton1Down)) do
+                connection:Fire()
+            end
+        end
+    end)
+
+    pcall(function()
+        if firesignal then
+            firesignal(btn.InputBegan, mockInput)
+            firesignal(btn.MouseButton1Down)
+        end
+    end)
+
+    pcall(function()
+        local inset, _ = GuiService:GetGuiInset()
+        local center = btn.AbsolutePosition + (btn.AbsoluteSize / 2)
+        
+        local x = center.X + inset.X
+        local y = center.Y + inset.Y
+        
+        VirtualInputManager:SendTouchEvent(0, Enum.UserInputState.Begin, x, y, game)
+        task.wait(0.01)
+        VirtualInputManager:SendTouchEvent(0, Enum.UserInputState.End, x, y, game)
+    end)
+end
+
+task.spawn(function()
+    while shared.afy do
+        if HiddenFlags.IsFarmingKi then
+            forceFireKiBlast()
+            task.wait(0.05)
+        else
+            task.wait(0.1)
+        end
+    end
+end)
+---------------------------------------------------------
+
+for Index, Connection in getconnections(Client.Idled) do
+    Connection:Disconnect()
+end
+
+table.insert(Connections, Client.OnTeleport:Connect(function()
+    local SerializedFlags = 'getgenv().Flags = {'
+    for Setting, Value in Flags do
+        local IsString = typeof(Value) == 'string'
+        SerializedFlags..=(`%s={IsString and `'%s'` or `%s`},`):format(tostring(Setting), tostring(Value))
+    end
+    SerializedFlags..='}\n'
+
+    queue_on_teleport(SerializedFlags..[[
+        if afy then return end getgenv().afy = true
+        loadstring(game:HttpGet('https://raw.githubusercontent.com/RayssaMont77/DBR-OPFarm/refs/heads/main/1'))()
+    ]])
+end))
+
+table.insert(Connections, TeleportService.TeleportInitFailed:Connect(function()
+    task.wait(5)
+    TeleportService:Teleport(game.PlaceId)
+end))
+
+table.insert(Connections, GuiService.ErrorMessageChanged:Connect(function()
+    task.wait(2)
+    TeleportService:Teleport(game.PlaceId)
+end))
+
+while shared.afy and task.wait() do
+    HiddenFlags.IsFarmingKi = false 
+
+    local Character = Client.Character
+    local Root = GetRoot(Character)
+    if not Root then continue end
+
+    if not HiddenFlags.OriginalCFrame then HiddenFlags.OriginalCFrame = Root.CFrame end
+
+    if Flags.SafeFarm then
+        Root.CFrame = CFrame.new(0, 10000, 0)
+    end
+
+    local DragonBalls, IsDragonBallFull = GetDragonBallData()
+
+    if Flags.Transform then
+        if Transform() then continue end
+    end
+
+    local BestTraining = GetBestTraining()
+
+    if Flags.ZenkaiBoost and not BestTraining then
+        local Zenkai = GetZenkai()
+        
+        if Zenkai < Constants.Training.MaxZenkai then
+            if Zenkai < Constants.Training.DragonBallZenkaiLimit then
+                local CanZenkaiBoost = StatUtils:CanPlayerZenkai(Client)
+
+                if CanZenkaiBoost then
+                    Network:InvokeServer("RequestZenkaiBoost")
+                end
+            elseif IsDragonBallFull then
+                local EarthId = HiddenFlags.WorldData.Earth.PlaceId
+                
+                if game.PlaceId == EarthId then
+                    local CenterPedestial = workspace.Map.Pedestal.Center
+                    local Tick = tick()
+
+                    while Root and tick() - Tick < 0.5 and task.wait() do 
+                        Root.CFrame = CenterPedestial.CFrame + vector.create(0, -5, 0)
+                    end
+
+                    fireproximityprompt(CenterPedestial.Attachment.ProximityPrompt)
+                    Network:FireServer('SelectWish', 'ZenkaiBoost')
+                end
+            end
+
+            task.wait(2)
+            continue
+        end
+    end
+
+    local BestTraining = Flags.Type == 'Auto' and BestTraining or Flags.Type
+    local EnergyPercent = GetEnergyPercent()
+    local OptimalWorld = GetOptimalWorld(BestTraining)
+    local World = HiddenFlags.WorldData[OptimalWorld]
+    local WorldId = World and World.PlaceId
+
+    if Flags.OptimalWorld and WorldId ~= game.PlaceId then
+        TeleportService:Teleport(WorldId)
+        task.wait(5)
+        continue
+    end
+
+    if BestTraining == "Agility" or BestTraining == "Attack" then
+        Network:FireServer("FastFlight", true)
+        Network:FireServer("Combat")
+        continue
+    end
+
+    if EnergyPercent < 20 then
+        HiddenFlags.ShouldCharge = true
+    end
+
+    if EnergyPercent > 90 then
+        HiddenFlags.ShouldCharge = false
+    end
+
+    if HiddenFlags.ShouldCharge then Charge(true) continue end
+
+    local Charging = Character:WaitForChild('State'):WaitForChild('Charging')
+    if Charging and Charging.Value then Charge(false) continue end
+
+    if BestTraining == "Defense" then
+        Network:FireServer("DefenseTrain")
+    end
+
+    if BestTraining == "Ki" then
+        HiddenFlags.IsFarmingKi = true 
+    end
+end
+
+for Index, Connection in Connections do
+    Connection:Disconnect()
+end
